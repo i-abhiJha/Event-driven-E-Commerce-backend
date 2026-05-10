@@ -1,0 +1,230 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ecom-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ecom
+      POSTGRES_PASSWORD: ecom_dev_password
+      POSTGRES_DB: ecom_auth
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ecom -d ecom_auth"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mongo:
+    image: mongo:7
+    container_name: ecom-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: root_dev_password
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+      - ./infra/mongo/init.js:/docker-entrypoint-initdb.d/init.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: ecom-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redpanda:
+    image: redpandadata/redpanda:v23.3.18
+    container_name: ecom-redpanda
+    restart: unless-stopped
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp=1
+      - --memory=512M
+      - --reserve-memory=0M
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=internal://0.0.0.0:29092,external://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda:29092,external://localhost:9092
+    ports:
+      - "9092:9092"
+      - "9644:9644"
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+  auth:
+    build:
+      context: ./services/auth
+      dockerfile: Dockerfile
+    container_name: ecom-auth
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4001
+      JWT_SECRET: dev_super_secret_change_in_prod_2026
+      JWT_EXPIRES_IN: 15m
+      REFRESH_TOKEN_TTL_DAYS: 7
+      BCRYPT_ROUNDS: 10
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ecom
+      DB_PASSWORD: ecom_dev_password
+      DB_NAME: ecom_auth
+      REDIS_URL: redis://redis:6379
+      LOGIN_RATE_LIMIT_MAX: 5
+      LOGIN_RATE_LIMIT_WINDOW_SEC: 900
+    ports:
+      - "4001:4001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  product:
+    build:
+      context: ./services/product
+      dockerfile: Dockerfile
+    container_name: ecom-product
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4002
+      JWT_SECRET: dev_super_secret_change_in_prod_2026
+      MONGO_URI: mongodb://ecom:ecom_dev_password@mongo:27017/ecom_products
+      REDIS_URL: redis://redis:6379
+      CACHE_TTL_SEC: 60
+    ports:
+      - "4002:4002"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  order:
+    build:
+      context: ./services/order
+      dockerfile: Dockerfile
+    container_name: ecom-order
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4003
+      JWT_SECRET: dev_super_secret_change_in_prod_2026
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ecom
+      DB_PASSWORD: ecom_dev_password
+      DB_NAME: ecom_orders
+      KAFKA_BROKERS: redpanda:29092
+      KAFKA_CLIENT_ID: order-service
+      KAFKA_GROUP_ID: order-service-status-updater
+      PRODUCT_SERVICE_URL: http://product:4002
+    ports:
+      - "4003:4003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      product:
+        condition: service_started
+
+  payment:
+    build:
+      context: ./services/payment
+      dockerfile: Dockerfile
+    container_name: ecom-payment
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4004
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ecom
+      DB_PASSWORD: ecom_dev_password
+      DB_NAME: ecom_payments
+      KAFKA_BROKERS: redpanda:29092
+      KAFKA_CLIENT_ID: payment-service
+      KAFKA_GROUP_ID: payment-service
+      PAYMENT_FAILURE_THRESHOLD: 1000
+    ports:
+      - "4004:4004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+
+  notification:
+    build:
+      context: ./services/notification
+      dockerfile: Dockerfile
+    container_name: ecom-notification
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4005
+      KAFKA_BROKERS: redpanda:29092
+      KAFKA_CLIENT_ID: notification-service
+      KAFKA_GROUP_ID: notification-service
+    ports:
+      - "4005:4005"
+    depends_on:
+      redpanda:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: ./services/gateway
+      dockerfile: Dockerfile
+    container_name: ecom-gateway
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      AUTH_URL: http://auth:4001
+      PRODUCT_URL: http://product:4002
+      ORDER_URL: http://order:4003
+    ports:
+      - "4000:4000"
+    depends_on:
+      auth:
+        condition: service_started
+      product:
+        condition: service_started
+      order:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  mongo_data:
+  redpanda_data:
+  redis_data:

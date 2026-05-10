@@ -1,0 +1,39 @@
+# Dependencies
+**/node_modules/
+
+# Environment files (NEVER commit secrets)
+**/.env
+**/.env.local
+**/.env.*.local
+
+# Personal study notes (not for public repo)
+INTERVIEW_PREP.md
+*.pdf
+
+# RStudio history files
+.Rhistory
+**/.Rhistory
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Test / build artifacts
+coverage/
+dist/
+build/
+
+# Docker volumes (managed by Docker, never on disk)
+postgres_data/
+mongo_data/
+redis_data/
+redpanda_data/

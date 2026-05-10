@@ -1,0 +1,21 @@
+{
+  "name": "tests",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "jest --runInBand --testTimeout=30000",
+    "test:auth": "jest auth.test.js --testTimeout=30000",
+    "test:product": "jest product.test.js --testTimeout=30000",
+    "test:saga": "jest saga.test.js --runInBand --testTimeout=60000"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "axios": "^1.16.0",
+    "ioredis": "^5.10.1",
+    "jest": "^30.4.2"
+  }
+}
